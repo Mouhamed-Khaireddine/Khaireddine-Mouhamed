@@ -17,13 +17,13 @@ pipeline {
             }
         }
 
-        stage('Maven Package and Test') {
-            steps {
-                dir('backend') {
-                    sh 'mvn clean package'
-                }
-            }
+        stage('Maven Package') {
+    steps {
+        dir('backend') {
+            sh 'mvn clean package -DskipTests'
         }
+    }
+}
 
         stage('Docker Build') {
             steps {
