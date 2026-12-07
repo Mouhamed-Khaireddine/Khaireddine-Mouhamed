@@ -1,0 +1,232 @@
+
+pipeline {
+    agent any
+
+    environment {
+        DOCKER_IMAGE = 'mouhamedkh/frontend-app:latest'
+        FRONTEND_CONTAINER = 'frontend-app'
+        DOCKER_NETWORK = 'devops-network'
+        SONAR_PROJECT = 'Frontend-App-DevOps'
+    }
+
+    stages {
+
+        stage('Checkout') {
+            steps {
+                echo 'Checking out frontend source code...'
+                checkout scm
+            }
+        }
+
+        stage('Install Dependencies') {
+            steps {
+                echo 'Installing Angular dependencies...'
+
+                dir('frontend') {
+                    sh '''
+                        set -e
+
+                        docker run --rm \
+                          --user "$(id -u):$(id -g)" \
+                          -v "$PWD":/workspace \
+                          -w /workspace \
+                          -e HOME=/tmp \
+                          -e npm_config_cache=/tmp/.npm \
+                          node:22-alpine \
+                          npm ci
+                    '''
+                }
+            }
+        }
+
+        stage('Angular Tests') {
+            steps {
+                echo 'Running Angular unit tests...'
+
+                dir('frontend') {
+                    sh '''
+                        set -e
+
+                        docker run --rm \
+                          --user "$(id -u):$(id -g)" \
+                          -v "$PWD":/workspace \
+                          -w /workspace \
+                          -e HOME=/tmp \
+                          -e npm_config_cache=/tmp/.npm \
+                          node:22-alpine \
+                          npm test -- --watch=false
+                    '''
+                }
+            }
+        }
+
+        stage('Angular Build') {
+            steps {
+                echo 'Building Angular production application...'
+
+                dir('frontend') {
+                    sh '''
+                        set -e
+
+                        docker run --rm \
+                          --user "$(id -u):$(id -g)" \
+                          -v "$PWD":/workspace \
+                          -w /workspace \
+                          -e HOME=/tmp \
+                          -e npm_config_cache=/tmp/.npm \
+                          node:22-alpine \
+                          npm run build
+                    '''
+                }
+            }
+        }
+
+        stage('SonarQube Analysis') {
+            steps {
+                echo 'Analyzing Angular code quality...'
+
+                dir('frontend') {
+                    script {
+                        def scannerHome = tool 'SonarScanner'
+
+                        withSonarQubeEnv(
+                            'SonarQube',
+                            credentialsId: 'frontend-sonarqube-token'
+                        ) {
+                            sh """
+                                set -e
+
+                                "${scannerHome}/bin/sonar-scanner" \
+                                  -Dsonar.projectKey=Frontend-App-DevOps \
+                                  -Dsonar.projectName=Frontend-App-DevOps \
+                                  -Dsonar.sources=src \
+                                  -Dsonar.sourceEncoding=UTF-8
+                            """
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Quality Gate') {
+            steps {
+                echo 'Waiting for SonarQube Quality Gate...'
+
+                timeout(time: 5, unit: 'MINUTES') {
+                    waitForQualityGate abortPipeline: true
+                }
+            }
+        }
+
+        stage('Docker Build') {
+            steps {
+                echo 'Building frontend Docker image...'
+
+                dir('frontend') {
+                    sh '''
+                        set -e
+                        docker build -t "$DOCKER_IMAGE" .
+                    '''
+                }
+            }
+        }
+
+        stage('Docker Push') {
+            steps {
+                echo 'Publishing frontend image to Docker Hub...'
+
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'dockerhub-credentials',
+                        usernameVariable: 'DOCKER_USER',
+                        passwordVariable: 'DOCKER_TOKEN'
+                    )
+                ]) {
+                    sh '''
+                        set +x
+                        set -e
+
+                        export DOCKER_CONFIG="$(mktemp -d)"
+                        trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+
+                        printf '%s' "$DOCKER_TOKEN" | \
+                          docker login \
+                          -u "$DOCKER_USER" \
+                          --password-stdin
+
+                        docker push "$DOCKER_IMAGE"
+                        docker logout
+                    '''
+                }
+            }
+        }
+
+        stage('Deploy Frontend') {
+            steps {
+                echo 'Deploying Angular frontend container...'
+
+                sh '''
+                    set -e
+
+                    docker network inspect "$DOCKER_NETWORK" \
+                      >/dev/null 2>&1 || \
+                      docker network create "$DOCKER_NETWORK"
+
+                    docker rm -f "$FRONTEND_CONTAINER" \
+                      2>/dev/null || true
+
+                    docker run -d \
+                      --name "$FRONTEND_CONTAINER" \
+                      --network "$DOCKER_NETWORK" \
+                      --restart unless-stopped \
+                      -p 4200:80 \
+                      "$DOCKER_IMAGE"
+                '''
+            }
+        }
+
+        stage('Verify Deployment') {
+            steps {
+                echo 'Verifying Angular deployment...'
+
+                sh '''
+                    set -e
+
+                    for i in $(seq 1 30); do
+
+                        if curl -fsS \
+                          http://127.0.0.1:4200/ \
+                          >/dev/null; then
+
+                            echo "SUCCESS: Angular frontend is accessible!"
+                            echo "URL: http://localhost:4200"
+                            docker ps
+                            exit 0
+                        fi
+
+                        sleep 2
+                    done
+
+                    echo "ERROR: Frontend verification failed"
+                    docker logs --tail 80 "$FRONTEND_CONTAINER"
+                    exit 1
+                '''
+            }
+        }
+    }
+
+    post {
+        success {
+            echo 'SUCCESS: FRONTEND CI/CD COMPLETED!'
+            echo 'Tests, SonarQube, Quality Gate, Docker Hub and Deployment passed.'
+        }
+
+        failure {
+            echo 'FAILED: Inspect the Jenkins Console Output.'
+        }
+
+        always {
+            echo 'Frontend pipeline execution finished.'
+        }
+    }
+}
