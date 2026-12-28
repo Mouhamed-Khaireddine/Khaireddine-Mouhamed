@@ -89,10 +89,10 @@ pipeline {
                     script {
                         def scannerHome = tool 'SonarScanner'
 
-                        withSonarQubeEnv(
-                            'SonarQube',
-                            credentialsId: 'frontend-sonarqube-token'
-                        ) {
+                       withSonarQubeEnv(
+    installationName: 'SonarQube',
+    credentialsId: 'frontend-sonarqube-token'
+) {
                             sh """
                                 set -e
 
