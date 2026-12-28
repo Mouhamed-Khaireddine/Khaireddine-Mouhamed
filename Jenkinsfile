@@ -31,34 +31,22 @@ pipeline {
 
         stage('Tests') {
             steps {
-                echo 'Running Maven tests with MySQL...'
+                echo 'Running Maven tests with isolated H2 database...'
 
                 dir('backend') {
-                    withCredentials([
-                        usernamePassword(
-                            credentialsId: 'mysql-backend-credentials',
-                            usernameVariable: 'DB_USER',
-                            passwordVariable: 'DB_PASS'
-                        )
-                    ]) {
-                        sh '''
-                            set +x
-                            set -e
+                    sh '''
+                        set -e
 
-                            docker run --rm \
-                              --user "$(id -u):$(id -g)" \
-                              --network devops-network \
-                              -v "$PWD":/workspace \
-                              -w /workspace \
-                              -e HOME=/tmp \
-                              -e MAVEN_CONFIG=/tmp/.m2 \
-                              -e SPRING_DATASOURCE_URL="$DATABASE_URL" \
-                              -e SPRING_DATASOURCE_USERNAME="$DB_USER" \
-                              -e SPRING_DATASOURCE_PASSWORD="$DB_PASS" \
-                              maven:3.9-eclipse-temurin-21 \
-                              mvn test
-                        '''
-                    }
+                        docker run --rm \
+                          --user "$(id -u):$(id -g)" \
+                          --network devops-network \
+                          -v "$PWD":/workspace \
+                          -w /workspace \
+                          -e HOME=/tmp \
+                          -e MAVEN_CONFIG=/tmp/.m2 \
+                          maven:3.9-eclipse-temurin-21 \
+                          mvn test
+                    '''
                 }
             }
         }
